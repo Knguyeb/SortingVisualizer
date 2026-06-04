@@ -36,11 +36,13 @@
                    TextAlignment="Center"/>
 
                 <TextBox Name="txtInput"
-                     Height="45"
-                     FontSize="18"
-                     Padding="10,0"
-                     VerticalContentAlignment="Center"
-                     Margin="0,5,0,10"/>
+                 Height="45"
+                 FontSize="18"
+                 Padding="10,0"
+                 VerticalContentAlignment="Center"
+                 Margin="0,5,0,10"
+                 InputMethod.IsInputMethodEnabled="False" 
+                 TextChanged="txtInput_TextChanged"/>
 
                 <TextBlock Text="Kết quả"
                    FontSize="16"
@@ -70,11 +72,11 @@
 
                 <WrapPanel Orientation="Horizontal">
 
-                    <Button Content="Tạo Mảng"
+                    <Button Content="Làm lại"
                             Width="120" Height="35"
                             Margin="0,0,10,10"
                             FontWeight="Bold"
-                            Click="CreateArray_Click"/>
+                            Click="Again_Click"/>
 
                     <Button Content="Selection Sort"
                         Width="120" 
@@ -147,18 +149,20 @@
 
         </Border>
 
-        <Grid Grid.Row="1">
+       <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="300"/>
-            </Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/> <ColumnDefinition Width="300"/> </Grid.ColumnDefinitions>
 
             <Border Grid.Column="0"
                     Background="White"
                     CornerRadius="10"
                     Padding="10"
                     Margin="0,0,10,0">
-                <Canvas Name="canvasBars" Background="White"/>
+
+                <Canvas Name="canvasBars" 
+                        Background="White" 
+                        VerticalAlignment="Stretch" 
+                        HorizontalAlignment="Stretch"/>
 
             </Border>
 
@@ -166,20 +170,21 @@
                     Background="White"
                     CornerRadius="10"
                     Padding="10">
-
+                
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
 
-                    <TextBlock Grid.Row="0" 
-                               Text="Nhật ký chạy thuật toán" 
-                               FontWeight="Bold" 
-                               FontSize="16" 
-                               Margin="0,0,0,10"
-                               TextAlignment="Center"/>
-
+                    <TextBlock Name="txtLogTitle"
+                        Grid.Row="0" 
+                        Text="Nhật ký chạy thuật toán" 
+                        FontWeight="Bold" 
+                        FontSize="16" 
+                        Margin="0,0,0,10"
+                        TextAlignment="Center"/>
+                    
                     <ListBox Name="lstHistory" 
                              Grid.Row="1" 
                              BorderThickness="1"
@@ -193,7 +198,7 @@
                         </ListBox.ItemTemplate>
                     </ListBox>
                 </Grid>
-
+                
             </Border>
         </Grid>
 

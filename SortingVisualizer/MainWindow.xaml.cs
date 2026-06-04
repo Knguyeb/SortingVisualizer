@@ -4,6 +4,8 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Shapes;
+using System.Text.RegularExpressions;
+using System.Threading;
 using System.Collections.Generic;
 using System.Linq;
 using System;
@@ -19,20 +21,81 @@ namespace SortingVisualizer
 
         private int comparisonCount = 0;
         private int swapCount = 0;
+        private bool isUpdating = false;
+        private CancellationTokenSource _cts;
 
         public MainWindow()
         {
             InitializeComponent();
         }
 
-        private void CreateArray_Click(object sender, RoutedEventArgs e)
+        private void txtInput_TextChanged(object sender, TextChangedEventArgs e)
         {
+            // Nếu hệ thống đang tự động sửa text thì bỏ qua, không chạy hàm nữa
+            if (isUpdating) return;
+
+            string currentText = txtInput.Text;
+            string filteredText = Regex.Replace(currentText, @"[^0-9\s]", "");
+
+            if (currentText != filteredText)
+            {
+                // Bật cờ lên để báo rằng "Hệ thống chuẩn bị sửa text"
+                isUpdating = true;
+
+                int caretIndex = txtInput.CaretIndex;
+                txtInput.Text = filteredText;
+                txtInput.CaretIndex = Math.Max(0, caretIndex - 1);
+
+                // Sửa xong thì tắt cờ đi
+                isUpdating = false;
+
+                return;
+            }
+
+            // ==========================================
+            // XỬ LÝ VẼ CỘT 
+            // ==========================================
+            try
+            {
+                _cts?.Cancel();
+
+                if (string.IsNullOrWhiteSpace(filteredText))
+                {
+                    numbers.Clear();
+                    canvasBars.Children.Clear();
+                    rects.Clear();
+                    texts.Clear();
+                    ResetStatistics();
+                    return;
+                }
+
+                numbers = filteredText
+                    .Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries)
+                    .Select(int.Parse)
+                    .ToList();
+
+                ResetStatistics();
+                InitializeBars();
+            }
+            catch
+            {
+                // Bỏ qua lỗi trong lúc người dùng đang gõ dở dang
+            }
+        }
+
+        private void Again_Click(object sender, RoutedEventArgs e)
+        {
+            // 1. Phanh gấp thuật toán đang chạy!
+            _cts?.Cancel();
+
             try
             {
                 numbers = txtInput.Text
                 .Split(new[] { ' ', ',', ';' }, StringSplitOptions.RemoveEmptyEntries)
                 .Select(int.Parse)
                 .ToList();
+
+                txtLogTitle.Text = "Nhật ký chạy thuật toán";
 
                 ResetStatistics();
                 InitializeBars();
@@ -61,58 +124,69 @@ namespace SortingVisualizer
         // KHU VỰC TRÌNH PHÁT LẠI (PLAYBACK ENGINE)
         // ==========================================
 
-        private async Task RunSortingAlgorithm(Func<List<int>, List<SortStep>> sortingAlgorithm)
+        private async Task RunSortingAlgorithm(Func<List<int>, List<SortStep>> sortingAlgorithm, string algorithmName)
         {
             if (numbers.Count == 0) return;
-            ResetStatistics();
 
-            // 1. Copy mảng để thuật toán chạy không làm hỏng giao diện
+            // DỪNG THUẬT TOÁN CŨ (nếu người dùng bấm liên tục nhiều nút thuật toán)
+            _cts?.Cancel();
+            _cts = new CancellationTokenSource();
+            CancellationToken token = _cts.Token; // Tạo thẻ bài mới
+
+            ResetStatistics();
+            txtLogTitle.Text = $"Nhật ký: {algorithmName}";
+
             List<int> arrayCopy = new List<int>(numbers);
 
-            // 2. Chạy thuật toán ở Backend (Siêu nhanh) và đo thời gian
             Stopwatch sw = Stopwatch.StartNew();
             List<SortStep> historySteps = sortingAlgorithm(arrayCopy);
             sw.Stop();
 
-            // Hiển thị ngay tốc độ xử lý thực của CPU
             txtTime.Text = $"{sw.Elapsed.TotalMilliseconds:F4} ms";
 
-            // 3. Phát lại các bước lên giao diện (Chậm lại để người dùng xem)
-            await PlayBackSteps(historySteps);
+            try
+            {
+                // Bắt đầu chiếu phim và cầm theo thẻ bài
+                await PlayBackSteps(historySteps, token);
 
-            // 4. Kết thúc
-            txtResult.Text = string.Join(" ", numbers);
-            txtStatus.Text = "Đã sắp xếp hoàn tất!";
-            UpdateColors(-1, -1, 0); // Tô màu xanh lá toàn bộ mảng báo hiệu xong
+                // Dòng này chỉ chạy tới nếu không bị bấm dừng
+                txtResult.Text = string.Join(" ", numbers);
+                txtStatus.Text = "Đã sắp xếp hoàn tất!";
+                UpdateColors(-1, -1, 0); 
+            }
+            catch (TaskCanceledException)
+            {
+                // BẮT LỖI DỪNG: Khi bị ép dừng ngang, Task.Delay sẽ quăng lỗi này. 
+                // Ta bắt lại và không làm gì cả để ứng dụng tiếp tục mượt mà.
+            }
         }
 
-        private async Task PlayBackSteps(List<SortStep> steps)
+        private async Task PlayBackSteps(List<SortStep> steps, CancellationToken token)
         {
             foreach (var step in steps)
             {
-                // 1. Thêm tin nhắn của bước này vào Khung lịch sử (Bỏ qua các bước rỗng)
+                // Kiểm tra xem thẻ bài có bị thu hồi (bấm dừng) chưa
+                token.ThrowIfCancellationRequested();
+
                 if (!string.IsNullOrEmpty(step.Message))
                 {
                     lstHistory.Items.Add(step.Message);
-
-                    // Tự động cuộn xuống dòng mới nhất để người dùng dễ theo dõi
                     lstHistory.ScrollIntoView(lstHistory.Items[lstHistory.Items.Count - 1]);
                 }
 
-                // 2. Xử lý UI như cũ
                 if (step.Type == StepType.Compare)
                 {
-                    await CompareStep(step.Index1, step.Index2, step.Message);
+                    await CompareStep(step.Index1, step.Index2, step.Message, token);
                 }
                 else if (step.Type == StepType.Swap)
                 {
                     (numbers[step.Index1], numbers[step.Index2]) = (numbers[step.Index2], numbers[step.Index1]);
-                    await SwapStep(step.Index1, step.Index2, step.Message);
+                    await SwapStep(step.Index1, step.Index2, step.Message, token);
                 }
                 else if (step.Type == StepType.Overwrite)
                 {
                     numbers[step.Index1] = step.Value;
-                    await OverwriteStep(step.Index1, step.Value, step.Message);
+                    await OverwriteStep(step.Index1, step.Value, step.Message, token);
                 }
                 else if (step.Type == StepType.MarkSorted)
                 {
@@ -125,39 +199,37 @@ namespace SortingVisualizer
         }
 
         // ==========================================
-        // CÁC HÀM HIỆU ỨNG UI
+        // CÁC HÀM HIỆU ỨNG UI (Được truyền thêm CancellationToken)
         // ==========================================
 
-        private async Task CompareStep(int index1, int index2, string message)
+        private async Task CompareStep(int index1, int index2, string message, CancellationToken token)
         {
             comparisonCount++;
             txtComparisons.Text = comparisonCount.ToString();
             txtStatus.Text = message;
 
-            // Đổi màu đỏ để báo hiệu đang so sánh
             rects[index1].Fill = Brushes.Red;
             rects[index2].Fill = Brushes.Red;
 
-            await Task.Delay(300);
+            await Task.Delay(300, token); // Sửa ở đây
 
-            // Trả lại màu cũ
             rects[index1].Fill = Brushes.SteelBlue;
             rects[index2].Fill = Brushes.SteelBlue;
         }
 
-        private async Task SwapStep(int index1, int index2, string message)
+        private async Task SwapStep(int index1, int index2, string message, CancellationToken token)
         {
             swapCount++;
             txtSwaps.Text = swapCount.ToString();
             txtStatus.Text = message;
             txtResult.Text = string.Join(" ", numbers);
 
-            await AnimateSwap(index1, index2);
+            await AnimateSwap(index1, index2, token);
         }
 
-        private async Task OverwriteStep(int index, int newValue, string message)
+        private async Task OverwriteStep(int index, int newValue, string message, CancellationToken token)
         {
-            swapCount++; // Vẫn tính vào biến đếm thay đổi
+            swapCount++;
             txtSwaps.Text = swapCount.ToString();
             txtStatus.Text = message;
             txtResult.Text = string.Join(" ", numbers);
@@ -167,28 +239,27 @@ namespace SortingVisualizer
 
             rect.Fill = Brushes.Orange;
 
-            // Tính lại tỷ lệ co giãn y hệt như lúc khởi tạo
             int maxVal = numbers.Max();
             if (maxVal == 0) maxVal = 1;
-            double availableHeight = Math.Max(10, canvasBars.ActualHeight - 40);
-            double scale = availableHeight / maxVal;
 
-            // Cập nhật lại chiều cao cột và con số theo tỷ lệ mới
+            double canvasHeight = canvasBars.ActualHeight;
+            if (canvasHeight == 0) canvasHeight = 450; 
+            
+            double scale = (canvasHeight - 40) / maxVal;
+
             double newHeight = newValue * scale;
             rect.Height = newHeight;
             text.Text = newValue.ToString();
 
-            // Căn lại vị trí để cột luôn bám dưới đáy
-            Canvas.SetTop(rect, canvasBars.ActualHeight - newHeight);
-            Canvas.SetTop(text, canvasBars.ActualHeight - newHeight - 25);
+            Canvas.SetTop(rect, canvasHeight - newHeight);
+            Canvas.SetTop(text, canvasHeight - newHeight - 25);
 
-            await Task.Delay(300);
+            await Task.Delay(300, token); // Sửa ở đây
 
-            // Trả về màu xanh dương
             rect.Fill = Brushes.SteelBlue;
         }
 
-        private async Task AnimateSwap(int index1, int index2)
+        private async Task AnimateSwap(int index1, int index2, CancellationToken token)
         {
             Rectangle rect1 = rects[index1];
             Rectangle rect2 = rects[index2];
@@ -207,7 +278,7 @@ namespace SortingVisualizer
             text1.BeginAnimation(Canvas.LeftProperty, anim1);
             text2.BeginAnimation(Canvas.LeftProperty, anim2);
 
-            await Task.Delay(300);
+            await Task.Delay(300, token); 
 
             rect1.BeginAnimation(Canvas.LeftProperty, null);
             rect2.BeginAnimation(Canvas.LeftProperty, null);
@@ -233,38 +304,76 @@ namespace SortingVisualizer
 
             if (numbers.Count == 0) return;
 
-            double barWidth = 50;
+            // 1. Cập nhật giao diện để lấy được chiều rộng/cao thực tế của Canvas ngay lập tức
+            canvasBars.UpdateLayout();
 
-            // 1. Tìm giá trị lớn nhất trong mảng
+            double canvasWidth = canvasBars.ActualWidth;
+            double canvasHeight = canvasBars.ActualHeight;
+
+            // Nếu khởi động lần đầu Canvas chưa kịp load kích thước, gán tạm 1 giá trị
+            if (canvasWidth == 0) canvasWidth = 650;
+            if (canvasHeight == 0) canvasHeight = 450;
+
+            // ==========================================
+            // TÍNH TOÁN CO GIÃN BỀ NGANG (ĐỘ ỐM CỦA CỘT)
+            // ==========================================
+            // Chia đều khoảng trống cho số lượng cột
+            double barSpacing = canvasWidth / numbers.Count;
+
+            // Cột chiếm 80% không gian, 20% còn lại làm khoảng cách giữa 2 cột
+            double barWidth = barSpacing * 0.8;
+
+            // Đặt giới hạn: Nếu nhập ít số (vd: 3 số), cột không được mập quá 50px
+            if (barWidth > 50)
+            {
+                barWidth = 50;
+                barSpacing = 60;
+            }
+
+            // ==========================================
+            // TÍNH TOÁN CO GIÃN CHIỀU CAO
+            // ==========================================
             int maxVal = numbers.Max();
-            if (maxVal == 0) maxVal = 1; // Tránh lỗi chia cho 0 nếu mảng toàn số 0
+            if (maxVal == 0) maxVal = 1;
+            double scaleHeight = (canvasHeight - 40) / maxVal;
 
-            // 2. Tính toán tỷ lệ co giãn (Chừa ra 40px phía trên đỉnh để không bị lẹm chữ)
-            double availableHeight = Math.Max(10, canvasBars.ActualHeight - 40);
-            double scale = availableHeight / maxVal;
-
+            // ==========================================
+            // VẼ CỘT
+            // ==========================================
             for (int i = 0; i < numbers.Count; i++)
             {
+                // VẼ HÌNH CHỮ NHẬT
                 Rectangle rect = new Rectangle();
                 rect.Width = barWidth;
-
-                // 3. Chiều cao cột = Giá trị * Tỷ lệ co giãn
-                rect.Height = numbers[i] * scale;
+                rect.Height = numbers[i] * scaleHeight;
                 rect.Fill = Brushes.SteelBlue;
 
-                Canvas.SetLeft(rect, i * 60);
-                Canvas.SetTop(rect, canvasBars.ActualHeight - rect.Height);
+                Canvas.SetLeft(rect, i * barSpacing);
+                Canvas.SetTop(rect, canvasHeight - rect.Height);
                 canvasBars.Children.Add(rect);
                 rects.Add(rect);
 
+                // VẼ CHỮ SỐ LÊN ĐẦU
                 TextBlock valueText = new TextBlock();
                 valueText.Text = numbers[i].ToString();
                 valueText.Width = barWidth;
                 valueText.TextAlignment = TextAlignment.Center;
                 valueText.FontWeight = FontWeights.Bold;
 
-                Canvas.SetLeft(valueText, i * 60);
-                Canvas.SetTop(valueText, canvasBars.ActualHeight - rect.Height - 25);
+                // XỬ LÝ THÔNG MINH: 
+                // Nếu cột quá ốm (nhỏ hơn 25px), chữ sẽ bị đè lên nhau -> Ẩn chữ đi
+                if (barWidth < 25)
+                {
+                    valueText.Visibility = Visibility.Hidden;
+                }
+                else
+                {
+                    // Nếu cột hơi ốm, tự động giảm size chữ xuống
+                    valueText.FontSize = barWidth < 35 ? 10 : 14;
+                }
+
+                Canvas.SetLeft(valueText, i * barSpacing);
+                Canvas.SetTop(valueText, canvasHeight - rect.Height - 25);
                 canvasBars.Children.Add(valueText);
                 texts.Add(valueText);
             }
@@ -286,16 +395,16 @@ namespace SortingVisualizer
         // ==========================================
         // CÁC NÚT BẤM KÍCH HOẠT THUẬT TOÁN
         // ==========================================
-        private async void SelectionSort_Click(object sender, RoutedEventArgs e)=> await RunSortingAlgorithm(Sort.SelectionSort);
-        private async void InsertionSort_Click(object sender, RoutedEventArgs e)=> await RunSortingAlgorithm(Sort.InsertionSort);
-        private async void InterChangeSort_Click(object sender, RoutedEventArgs e) => await RunSortingAlgorithm(Sort.InterChangeSort);
-        private async void BubbleSort_Click(object sender, RoutedEventArgs e) => await RunSortingAlgorithm(Sort.BubbleSort);
-        private async void QuickSort_Click(object sender, RoutedEventArgs e) => await RunSortingAlgorithm(Sort.QuickSort);
-        private async void MergeSort_Click(object sender, RoutedEventArgs e) => await RunSortingAlgorithm(Sort.MergeSort);
-        private async void ShellSort_Click(object sender, RoutedEventArgs e) => await RunSortingAlgorithm(Sort.ShellSort);
-        private async void HeapSort_Click(object sender, RoutedEventArgs e) => await RunSortingAlgorithm(Sort.HeapSort);
-        private async void CountingSort_Click(object sender, RoutedEventArgs e) => await RunSortingAlgorithm(Sort.CountingSort);
-        private async void GnomeSort_Click(object sender, RoutedEventArgs e) => await RunSortingAlgorithm(Sort.GnomeSort);
-        private async void RadixSort_Click(object sender, RoutedEventArgs e) => await RunSortingAlgorithm(Sort.RadixSort);
+        private async void SelectionSort_Click(object sender, RoutedEventArgs e)=> await RunSortingAlgorithm(Sort.SelectionSort, "Selection Sort");
+        private async void InsertionSort_Click(object sender, RoutedEventArgs e)=> await RunSortingAlgorithm(Sort.InsertionSort, "Insertion Sort");
+        private async void InterChangeSort_Click(object sender, RoutedEventArgs e) => await RunSortingAlgorithm(Sort.InterChangeSort, "InterChange Sort");
+        private async void BubbleSort_Click(object sender, RoutedEventArgs e) => await RunSortingAlgorithm(Sort.BubbleSort, "Bubble Sort");
+        private async void QuickSort_Click(object sender, RoutedEventArgs e) => await RunSortingAlgorithm(Sort.QuickSort, "Quick Sort");
+        private async void MergeSort_Click(object sender, RoutedEventArgs e) => await RunSortingAlgorithm(Sort.MergeSort, "Merge Sort");
+        private async void ShellSort_Click(object sender, RoutedEventArgs e) => await RunSortingAlgorithm(Sort.ShellSort, "Shell Sort");
+        private async void HeapSort_Click(object sender, RoutedEventArgs e) => await RunSortingAlgorithm(Sort.HeapSort, "Heap Sort");
+        private async void CountingSort_Click(object sender, RoutedEventArgs e) => await RunSortingAlgorithm(Sort.CountingSort, "Counting Sort");
+        private async void GnomeSort_Click(object sender, RoutedEventArgs e) => await RunSortingAlgorithm(Sort.GnomeSort, "Gnome Sort");
+        private async void RadixSort_Click(object sender, RoutedEventArgs e) => await RunSortingAlgorithm(Sort.RadixSort, "Radix Sort");
     }
 }
